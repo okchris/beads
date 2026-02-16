@@ -842,6 +842,23 @@ const (
 	EventCompacted         EventType = "compacted"
 )
 
+// EventFilter is used to filter event queries for the activity timeline
+type EventFilter struct {
+	EventTypes []EventType // Filter by specific event types (OR semantics)
+	Actor      string      // Filter by actor
+	IssueID    string      // Filter by specific issue ID
+	Since      *time.Time  // Events after this time
+	Until      *time.Time  // Events before this time
+	Limit      int         // Max results (0 = unlimited)
+	Offset     int         // Skip first N results (for pagination)
+}
+
+// EventAggregation represents aggregated event counts grouped by a key
+type EventAggregation struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+}
+
 // BlockedIssue extends Issue with blocking information
 type BlockedIssue struct {
 	Issue

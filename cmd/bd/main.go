@@ -99,6 +99,7 @@ var readOnlyCommands = map[string]bool{
 	"search":     true,
 	"graph":      true,
 	"duplicates": true,
+	"activity":   true, // event timeline (read-only)
 	"comments":   true, // list comments (not add)
 	"current":    true, // bd sync mode current
 	// NOTE: "export" is NOT read-only - it writes to clear dirty issues and update jsonl_file_hash

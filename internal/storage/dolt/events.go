@@ -100,6 +100,188 @@ func (s *DoltStore) GetAllEventsSince(ctx context.Context, sinceID int64) ([]*ty
 	return events, rows.Err()
 }
 
+// SearchEvents returns events matching the given filter, ordered by created_at descending.
+func (s *DoltStore) SearchEvents(ctx context.Context, filter types.EventFilter) ([]*types.Event, error) {
+	var conditions []string
+	var args []interface{}
+
+	if len(filter.EventTypes) > 0 {
+		placeholders := make([]string, len(filter.EventTypes))
+		for i, et := range filter.EventTypes {
+			placeholders[i] = "?"
+			args = append(args, string(et))
+		}
+		conditions = append(conditions, fmt.Sprintf("event_type IN (%s)", joinStrings(placeholders, ",")))
+	}
+	if filter.Actor != "" {
+		conditions = append(conditions, "actor = ?")
+		args = append(args, filter.Actor)
+	}
+	if filter.IssueID != "" {
+		conditions = append(conditions, "issue_id = ?")
+		args = append(args, filter.IssueID)
+	}
+	if filter.Since != nil {
+		conditions = append(conditions, "created_at >= ?")
+		args = append(args, *filter.Since)
+	}
+	if filter.Until != nil {
+		conditions = append(conditions, "created_at <= ?")
+		args = append(args, *filter.Until)
+	}
+
+	query := "SELECT id, issue_id, event_type, actor, old_value, new_value, comment, created_at FROM events"
+	if len(conditions) > 0 {
+		query += " WHERE " + joinStrings(conditions, " AND ")
+	}
+	query += " ORDER BY created_at DESC"
+
+	if filter.Limit > 0 {
+		query += fmt.Sprintf(" LIMIT %d", filter.Limit)
+		if filter.Offset > 0 {
+			query += fmt.Sprintf(" OFFSET %d", filter.Offset)
+		}
+	}
+
+	rows, err := s.queryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search events: %w", err)
+	}
+	defer rows.Close()
+
+	var events []*types.Event
+	for rows.Next() {
+		var event types.Event
+		var oldValue, newValue, comment sql.NullString
+		if err := rows.Scan(&event.ID, &event.IssueID, &event.EventType, &event.Actor,
+			&oldValue, &newValue, &comment, &event.CreatedAt); err != nil {
+			return nil, fmt.Errorf("failed to scan event: %w", err)
+		}
+		if oldValue.Valid {
+			event.OldValue = &oldValue.String
+		}
+		if newValue.Valid {
+			event.NewValue = &newValue.String
+		}
+		if comment.Valid {
+			event.Comment = &comment.String
+		}
+		events = append(events, &event)
+	}
+	return events, rows.Err()
+}
+
+// AggregateEventsByType returns event counts grouped by event_type, optionally filtered by time range.
+func (s *DoltStore) AggregateEventsByType(ctx context.Context, since, until *time.Time) ([]*types.EventAggregation, error) {
+	var conditions []string
+	var args []interface{}
+
+	if since != nil {
+		conditions = append(conditions, "created_at >= ?")
+		args = append(args, *since)
+	}
+	if until != nil {
+		conditions = append(conditions, "created_at <= ?")
+		args = append(args, *until)
+	}
+
+	query := "SELECT event_type, COUNT(*) as cnt FROM events"
+	if len(conditions) > 0 {
+		query += " WHERE " + joinStrings(conditions, " AND ")
+	}
+	query += " GROUP BY event_type ORDER BY cnt DESC"
+
+	rows, err := s.queryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to aggregate events: %w", err)
+	}
+	defer rows.Close()
+
+	var result []*types.EventAggregation
+	for rows.Next() {
+		var agg types.EventAggregation
+		if err := rows.Scan(&agg.Key, &agg.Count); err != nil {
+			return nil, fmt.Errorf("failed to scan aggregation: %w", err)
+		}
+		result = append(result, &agg)
+	}
+	return result, rows.Err()
+}
+
+// AggregateEventsByActor returns event counts grouped by actor, optionally filtered by time range.
+func (s *DoltStore) AggregateEventsByActor(ctx context.Context, since, until *time.Time) ([]*types.EventAggregation, error) {
+	var conditions []string
+	var args []interface{}
+
+	if since != nil {
+		conditions = append(conditions, "created_at >= ?")
+		args = append(args, *since)
+	}
+	if until != nil {
+		conditions = append(conditions, "created_at <= ?")
+		args = append(args, *until)
+	}
+
+	query := "SELECT actor, COUNT(*) as cnt FROM events"
+	if len(conditions) > 0 {
+		query += " WHERE " + joinStrings(conditions, " AND ")
+	}
+	query += " GROUP BY actor ORDER BY cnt DESC"
+
+	rows, err := s.queryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to aggregate events by actor: %w", err)
+	}
+	defer rows.Close()
+
+	var result []*types.EventAggregation
+	for rows.Next() {
+		var agg types.EventAggregation
+		if err := rows.Scan(&agg.Key, &agg.Count); err != nil {
+			return nil, fmt.Errorf("failed to scan aggregation: %w", err)
+		}
+		result = append(result, &agg)
+	}
+	return result, rows.Err()
+}
+
+// AggregateEventsByDay returns event counts grouped by day, optionally filtered by time range.
+func (s *DoltStore) AggregateEventsByDay(ctx context.Context, since, until *time.Time) ([]*types.EventAggregation, error) {
+	var conditions []string
+	var args []interface{}
+
+	if since != nil {
+		conditions = append(conditions, "created_at >= ?")
+		args = append(args, *since)
+	}
+	if until != nil {
+		conditions = append(conditions, "created_at <= ?")
+		args = append(args, *until)
+	}
+
+	query := "SELECT DATE(created_at) as day, COUNT(*) as cnt FROM events"
+	if len(conditions) > 0 {
+		query += " WHERE " + joinStrings(conditions, " AND ")
+	}
+	query += " GROUP BY day ORDER BY day DESC"
+
+	rows, err := s.queryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to aggregate events by day: %w", err)
+	}
+	defer rows.Close()
+
+	var result []*types.EventAggregation
+	for rows.Next() {
+		var agg types.EventAggregation
+		if err := rows.Scan(&agg.Key, &agg.Count); err != nil {
+			return nil, fmt.Errorf("failed to scan aggregation: %w", err)
+		}
+		result = append(result, &agg)
+	}
+	return result, rows.Err()
+}
+
 // AddIssueComment adds a comment to an issue (structured comment)
 func (s *DoltStore) AddIssueComment(ctx context.Context, issueID, author, text string) (*types.Comment, error) {
 	return s.ImportIssueComment(ctx, issueID, author, text, time.Now().UTC())

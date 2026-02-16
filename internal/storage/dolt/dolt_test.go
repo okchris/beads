@@ -703,6 +703,179 @@ func TestDoltStoreEvents(t *testing.T) {
 	}
 }
 
+func TestSearchEvents(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	ctx, cancel := testContext(t)
+	defer cancel()
+
+	// Create two issues to generate events
+	for _, id := range []string{"test-se-1", "test-se-2"} {
+		issue := &types.Issue{
+			ID:        id,
+			Title:     "Issue " + id,
+			Status:    types.StatusOpen,
+			Priority:  2,
+			IssueType: types.TypeTask,
+		}
+		if err := store.CreateIssue(ctx, issue, "alice"); err != nil {
+			t.Fatalf("failed to create issue %s: %v", id, err)
+		}
+	}
+
+	// Add a comment to generate another event type
+	if err := store.AddComment(ctx, "test-se-1", "bob", "A comment"); err != nil {
+		t.Fatalf("failed to add comment: %v", err)
+	}
+
+	// Close an issue to generate a close event
+	if err := store.CloseIssue(ctx, "test-se-2", "done", "alice", ""); err != nil {
+		t.Fatalf("failed to close issue: %v", err)
+	}
+
+	// Test: get all events (no filter)
+	allEvents, err := store.SearchEvents(ctx, types.EventFilter{})
+	if err != nil {
+		t.Fatalf("SearchEvents failed: %v", err)
+	}
+	if len(allEvents) < 4 {
+		t.Errorf("expected at least 4 events (2 created, 1 commented, 1 closed), got %d", len(allEvents))
+	}
+
+	// Test: filter by event type
+	createdEvents, err := store.SearchEvents(ctx, types.EventFilter{
+		EventTypes: []types.EventType{types.EventCreated},
+	})
+	if err != nil {
+		t.Fatalf("SearchEvents by type failed: %v", err)
+	}
+	if len(createdEvents) != 2 {
+		t.Errorf("expected 2 created events, got %d", len(createdEvents))
+	}
+
+	// Test: filter by actor
+	bobEvents, err := store.SearchEvents(ctx, types.EventFilter{
+		Actor: "bob",
+	})
+	if err != nil {
+		t.Fatalf("SearchEvents by actor failed: %v", err)
+	}
+	if len(bobEvents) != 1 {
+		t.Errorf("expected 1 event by bob, got %d", len(bobEvents))
+	}
+
+	// Test: filter by issue ID
+	issue1Events, err := store.SearchEvents(ctx, types.EventFilter{
+		IssueID: "test-se-1",
+	})
+	if err != nil {
+		t.Fatalf("SearchEvents by issue failed: %v", err)
+	}
+	if len(issue1Events) < 2 {
+		t.Errorf("expected at least 2 events for test-se-1, got %d", len(issue1Events))
+	}
+
+	// Test: limit
+	limitedEvents, err := store.SearchEvents(ctx, types.EventFilter{
+		Limit: 2,
+	})
+	if err != nil {
+		t.Fatalf("SearchEvents with limit failed: %v", err)
+	}
+	if len(limitedEvents) != 2 {
+		t.Errorf("expected 2 events with limit, got %d", len(limitedEvents))
+	}
+}
+
+func TestAggregateEventsByType(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	ctx, cancel := testContext(t)
+	defer cancel()
+
+	// Create issues to generate events
+	for _, id := range []string{"test-agg-1", "test-agg-2", "test-agg-3"} {
+		issue := &types.Issue{
+			ID:        id,
+			Title:     "Issue " + id,
+			Status:    types.StatusOpen,
+			Priority:  2,
+			IssueType: types.TypeTask,
+		}
+		if err := store.CreateIssue(ctx, issue, "alice"); err != nil {
+			t.Fatalf("failed to create issue %s: %v", id, err)
+		}
+	}
+
+	// Close one
+	if err := store.CloseIssue(ctx, "test-agg-1", "done", "alice", ""); err != nil {
+		t.Fatalf("failed to close issue: %v", err)
+	}
+
+	aggs, err := store.AggregateEventsByType(ctx, nil, nil)
+	if err != nil {
+		t.Fatalf("AggregateEventsByType failed: %v", err)
+	}
+	if len(aggs) == 0 {
+		t.Fatal("expected aggregation results")
+	}
+
+	// Should have at least "created" and "closed" types
+	foundCreated := false
+	foundClosed := false
+	for _, a := range aggs {
+		if a.Key == "created" {
+			foundCreated = true
+			if a.Count != 3 {
+				t.Errorf("expected 3 created events, got %d", a.Count)
+			}
+		}
+		if a.Key == "closed" {
+			foundClosed = true
+		}
+	}
+	if !foundCreated {
+		t.Error("expected 'created' in aggregation results")
+	}
+	if !foundClosed {
+		t.Error("expected 'closed' in aggregation results")
+	}
+}
+
+func TestAggregateEventsByActor(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	ctx, cancel := testContext(t)
+	defer cancel()
+
+	// Create issues with different actors
+	issue1 := &types.Issue{
+		ID: "test-agg-actor-1", Title: "Issue 1",
+		Status: types.StatusOpen, Priority: 2, IssueType: types.TypeTask,
+	}
+	issue2 := &types.Issue{
+		ID: "test-agg-actor-2", Title: "Issue 2",
+		Status: types.StatusOpen, Priority: 2, IssueType: types.TypeTask,
+	}
+	if err := store.CreateIssue(ctx, issue1, "alice"); err != nil {
+		t.Fatalf("failed to create: %v", err)
+	}
+	if err := store.CreateIssue(ctx, issue2, "bob"); err != nil {
+		t.Fatalf("failed to create: %v", err)
+	}
+
+	aggs, err := store.AggregateEventsByActor(ctx, nil, nil)
+	if err != nil {
+		t.Fatalf("AggregateEventsByActor failed: %v", err)
+	}
+	if len(aggs) < 2 {
+		t.Errorf("expected at least 2 actors, got %d", len(aggs))
+	}
+}
+
 func TestDoltStoreDeleteIssue(t *testing.T) {
 	store, cleanup := setupTestStore(t)
 	defer cleanup()
